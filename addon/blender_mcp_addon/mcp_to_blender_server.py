@@ -15,6 +15,7 @@ __all__ = (
     "DEFAULT_HOST",
     "DEFAULT_PORT",
     "TIMER_INTERVAL_ACTIVE",
+    "get_listening_address",
     "is_running",
     "poll",
     "poll_blocking",
@@ -26,13 +27,16 @@ __all__ = (
     "use_log",
 )
 
+import errno
 import json
 import math
+import os
 import select
 import socket
 import sys
 import time
 import traceback
+import uuid
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -192,6 +196,7 @@ class _State:
 
     __slots__ = (
         "sock",
+        "instance_id",
         "clients",
         "pending_writes",
     )
@@ -199,6 +204,7 @@ class _State:
     def __init__(self) -> None:
         # The listening socket, or `None` when not running.
         self.sock: socket.socket | None = None
+        self.instance_id: str | None = None
         # Connected clients that have not yet sent a complete request.
         self.clients: list[_Client] = []
         # Responses waiting on clients to drain their receive buffers.
@@ -323,7 +329,31 @@ def _execute_code_from_request(
     # Any error should be rare, the "default" exception path is fine.
     request = json.loads(data)
 
-    if request.get("type") != "execute":
+    request_type = request.get("type")
+    if request_type == "instance_info":
+        import bpy
+
+        address = get_listening_address()
+        assert address is not None
+        return _ExecResult({
+            "status": "ok",
+            "result": {
+                "instance_id": _state.instance_id,
+                "pid": os.getpid(),
+                "port": address[1],
+                "filepath": bpy.data.filepath,
+            },
+        }), True
+
+    # A distinct request type makes older add-ons reject guarded calls too.
+    if request_type == "execute_for_instance":
+        if _state.instance_id is None or request.get("instance_id") != _state.instance_id:
+            return _ExecResult({
+                "status": "error",
+                "error_code": "instance_changed",
+                "message": "This listener is not the selected Blender instance.",
+            }), True
+    elif request_type != "execute":
         return _ExecResult({
             "status": "error",
             "message": "Unknown request type: {!r}".format(request.get("type")),
@@ -647,9 +677,12 @@ def poll_blocking(timeout: float = _POLL_BLOCKING_TIMEOUT) -> bool:
 # ---------------------------------------------------------------------------
 # Public API.
 
-def start(host: str, port: int) -> None:
+def start(host: str, port: int, *, find_available_port: bool = False) -> int:
     """
-    Bind the listening socket and begin accepting connections.
+    Bind the listening socket and return the actual port.
+
+    When enabled for the GUI, try the next port only if the current port
+    cannot be bound because it is occupied or reserved by Winsock.
 
     This does not block. The caller must arrange for ``poll`` to be
     called periodically (see ``execute_interactive`` and
@@ -664,17 +697,46 @@ def start(host: str, port: int) -> None:
     if is_running():
         raise RuntimeError("Server is already running")
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setblocking(False)
-        sock.bind((host, port))
-        sock.listen(_LISTEN_BACKLOG)
-    except OSError:
-        sock.close()
-        raise
+    # Resolve once so an invalid host reports an error immediately.
+    bind_host = socket.gethostbyname(host) if host else "0.0.0.0"
+    last_port = 65535 if find_available_port and port else port
+    candidate = port
+    while True:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if sys.platform == "win32":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setblocking(False)
+        except OSError:
+            sock.close()
+            raise
+        try:
+            sock.bind((bind_host, candidate))
+            sock.listen(_LISTEN_BACKLOG)
+        except (OSError, OverflowError) as ex:
+            sock.close()
+            occupied = isinstance(ex, OSError) and (
+                ex.errno == errno.EADDRINUSE or getattr(ex, "winerror", None) in {10013, 10048}
+            )
+            if not occupied or candidate >= last_port:
+                raise
+            candidate += 1
+        else:
+            break
 
+    _state.instance_id = uuid.uuid4().hex
     _state.sock = sock
+    return int(sock.getsockname()[1])
+
+
+def get_listening_address() -> tuple[str, int] | None:
+    sock = _state.sock
+    if sock is None:
+        return None
+    host, port = sock.getsockname()
+    return str(host), int(port)
 
 
 def stop() -> None:
@@ -685,6 +747,7 @@ def stop() -> None:
 
     sock = _state.sock
     _state.sock = None
+    _state.instance_id = None
     if sock is not None:
         _close_conn(sock)
 

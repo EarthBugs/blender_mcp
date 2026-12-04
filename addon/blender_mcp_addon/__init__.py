@@ -195,9 +195,10 @@ class _BlenderMCPPreferences(bpy.types.AddonPreferences):  # type: ignore[misc]
         layout.prop(self, "timer_interval_idle_delay")
         layout.prop(self, "use_log")
 
-        if mcp_to_blender_server.is_running():
+        address = mcp_to_blender_server.get_listening_address()
+        if address is not None:
             layout.operator("blmcp.server_stop", icon="CANCEL")
-            layout.label(text="Server is running", icon="CHECKMARK")
+            layout.label(text="Server is listening on {:s}:{:d}".format(*address), icon="CHECKMARK")
         else:
             layout.operator("blmcp.server_start", icon="PLAY")
             layout.label(text="Server is stopped", icon="X")
@@ -206,14 +207,44 @@ class _BlenderMCPPreferences(bpy.types.AddonPreferences):  # type: ignore[misc]
             layout.label(text=_State.autostart_error, icon="ERROR")
 
 
+def _start_interactive(prefs: _BlenderMCPPreferences) -> int:
+    from . import execute_interactive, window_title
+
+    mcp_to_blender_server.timer_internal_vars_calc(
+        active=prefs.timer_interval_active,
+        idle=prefs.timer_interval_idle,
+        idle_delay=prefs.timer_interval_idle_delay,
+    )
+    mcp_to_blender_server.use_log = prefs.use_log
+    port = mcp_to_blender_server.start(prefs.host, prefs.port, find_available_port=True)
+    try:
+        bpy.app.timers.register(
+            execute_interactive.run,
+            first_interval=mcp_to_blender_server.TIMER_INTERVAL_ACTIVE,
+            persistent=True,
+        )
+        window_title.start(port)
+    except Exception:
+        _stop_interactive()
+        raise
+    return port
+
+
+def _stop_interactive() -> None:
+    from . import execute_interactive, window_title
+
+    mcp_to_blender_server.stop()
+    if bpy.app.timers.is_registered(execute_interactive.run):
+        bpy.app.timers.unregister(execute_interactive.run)
+    window_title.stop()
+
+
 class _BLMCP_OT_server_start(bpy.types.Operator):  # type: ignore[misc]
     bl_idname = "blmcp.server_start"
     bl_label = "Start MCP Bridge Server"
     bl_description = "Start the MCP socket bridge server that the MCP server can connect to"
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        from . import execute_interactive
-
         # Timers do not fire in background mode. Use the CLI command instead:
         # `blender --background file.blend --command blender_mcp`.
         if bpy.app.background:
@@ -225,23 +256,13 @@ class _BLMCP_OT_server_start(bpy.types.Operator):  # type: ignore[misc]
         # Clear any stale auto-start error so it does not persist in the UI.
         _State.startup_info_clear()
         prefs = context.preferences.addons[__package__].preferences
-        mcp_to_blender_server.timer_internal_vars_calc(
-            active=prefs.timer_interval_active,
-            idle=prefs.timer_interval_idle,
-            idle_delay=prefs.timer_interval_idle_delay,
-        )
-        mcp_to_blender_server.use_log = prefs.use_log
         try:
-            mcp_to_blender_server.start(prefs.host, prefs.port)
+            port = _start_interactive(prefs)
         except Exception as ex:  # pylint: disable=broad-exception-caught
             _State.startup_info_set_from_exception(ex)
             self.report({"ERROR"}, str(ex))
             return {"CANCELLED"}
-        bpy.app.timers.register(
-            execute_interactive.run,
-            first_interval=mcp_to_blender_server.TIMER_INTERVAL_ACTIVE,
-            persistent=True)
-        self.report({"INFO"}, "MCP server started on {:s}:{:d}".format(prefs.host, prefs.port))
+        self.report({"INFO"}, "MCP server started on {:s}:{:d}".format(prefs.host, port))
         return {"FINISHED"}
 
 
@@ -252,13 +273,10 @@ class _BLMCP_OT_server_stop(bpy.types.Operator):  # type: ignore[misc]
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         del context
-        from . import execute_interactive
 
         # Clear any stale auto-start error so it does not persist in the UI.
         _State.startup_info_clear()
-        mcp_to_blender_server.stop()
-        if bpy.app.timers.is_registered(execute_interactive.run):
-            bpy.app.timers.unregister(execute_interactive.run)
+        _stop_interactive()
         self.report({"INFO"}, "MCP bridge server stopped")
         return {"FINISHED"}
 
@@ -268,17 +286,9 @@ def _autostart_timer() -> None:
     Deferred timer callback that starts the server when ``use_autostart``
     is enabled. Runs after a delay to avoid slowing down Blender's startup.
     """
-    from . import execute_interactive
-
     if not _State.startup_online_ok_or_error():
         return
     prefs = bpy.context.preferences.addons[__package__].preferences
-    mcp_to_blender_server.timer_internal_vars_calc(
-        active=prefs.timer_interval_active,
-        idle=prefs.timer_interval_idle,
-        idle_delay=prefs.timer_interval_idle_delay,
-    )
-    mcp_to_blender_server.use_log = prefs.use_log
 
     # This isn't expected:
     # - Maybe the operator is explicitly called as part of an automated action.
@@ -289,15 +299,9 @@ def _autostart_timer() -> None:
         return
 
     try:
-        mcp_to_blender_server.start(prefs.host, prefs.port)
+        _start_interactive(prefs)
     except Exception as ex:  # pylint: disable=broad-exception-caught
         _State.startup_info_set_from_exception(ex)
-        return
-
-    bpy.app.timers.register(
-        execute_interactive.run,
-        first_interval=mcp_to_blender_server.TIMER_INTERVAL_ACTIVE,
-        persistent=True)
 
 
 def _cli_execute_handler(argv: list[str]) -> int:
@@ -337,8 +341,6 @@ def register() -> None:
 
 
 def unregister() -> None:
-    from . import execute_interactive
-
     for cmd in _cli_commands:
         bpy.utils.unregister_cli_command(cmd)
     _cli_commands.clear()
@@ -346,8 +348,6 @@ def unregister() -> None:
     if bpy.app.timers.is_registered(_autostart_timer):
         bpy.app.timers.unregister(_autostart_timer)
 
-    mcp_to_blender_server.stop()
-    if bpy.app.timers.is_registered(execute_interactive.run):
-        bpy.app.timers.unregister(execute_interactive.run)
+    _stop_interactive()
     for cls in reversed(_classes):
         bpy.utils.unregister_class(cls)

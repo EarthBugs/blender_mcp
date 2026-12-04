@@ -44,12 +44,12 @@ def cli_execute(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     try:
-        mcp_to_blender_server.start(args.host, args.port)
+        actual_port = mcp_to_blender_server.start(args.host, args.port)
     except Exception as ex:  # pylint: disable=broad-exception-caught
         print("Error: {:s}".format(str(ex)))
         return 1
 
-    print("MCP server started on {:s}:{:d}, press Ctrl+C to exit.".format(args.host, args.port))
+    print("MCP server started on {:s}:{:d}, press Ctrl+C to exit.".format(args.host, actual_port))
 
     try:
         execute_blocking.run()

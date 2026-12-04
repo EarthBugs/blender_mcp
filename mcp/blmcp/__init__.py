@@ -19,6 +19,7 @@ import os
 import pkgutil
 
 import yaml
+from blmcp.tools_helpers.connection import set_stdio_mode
 from mcp.server.fastmcp import FastMCP  # pylint: disable=import-error,no-name-in-module
 
 # NOTE(@ideasman42): this was written to support LLAMA-C++'s Web UI,
@@ -38,6 +39,11 @@ def main() -> int:
         default="stdio",
         help="Transport protocol (default: stdio).",
     )
+    parser.add_argument(
+        "--fixed-endpoint",
+        action="store_true",
+        help="Use only the configured BLENDER_MCP_HOST and BLENDER_MCP_PORT, even on a Windows desktop.",
+    )
     if _USE_HTTP_SUPPORT:
         parser.add_argument(
             "--host",
@@ -51,6 +57,7 @@ def main() -> int:
             help="Port to bind to for HTTP transports (default: 8000).",
         )
     args = parser.parse_args()
+    set_stdio_mode(args.transport == "stdio", fixed_endpoint=args.fixed_endpoint)
 
     # Load prompts.
     data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")

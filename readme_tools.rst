@@ -10,6 +10,14 @@ The tools exposed by the MCP server.
 
 .. BEGIN TOOL LISTING
 
+``list_blender_instances``
+   List Windows Blender instances with their project filenames, PIDs and
+   MCP ports.
+
+``use_blender_instance``
+   Select the Blender instance on this port for subsequent live tools in
+   this stdio session.
+
 ``execute_blender_code``
    Execute Python code in the connected Blender instance.
 

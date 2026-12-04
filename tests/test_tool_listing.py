@@ -26,6 +26,54 @@ _REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # BEGIN: EXPECTED_TOOLS
 EXPECTED_TOOLS = [
     {
+        "name": "list_blender_instances",
+        "description": "\n"
+        "List Windows Blender instances with their project filenames, PIDs and MCP ports.\n"
+        "\n"
+        "Includes GUI instances without an available MCP listener. Check this\n"
+        "list before acting when the intended project or selection is unclear.\n"
+        "With HTTP, a remote host or a non-Windows desktop, checks the configured endpoint.\n",
+        "inputSchema": {
+            "properties": {},
+            "title": "list_blender_instancesArguments",
+            "type": "object"
+        }
+    },
+    {
+        "name": "use_blender_instance",
+        "description": "\n"
+        "Select the Blender instance on this port for subsequent live tools in this stdio session.\n"
+        "\n"
+        "Use the port and PID from list_blender_instances. The optional PID guards\n"
+        "against a port being reassigned between listing and selecting. A selection\n"
+        "will not follow a port when its listener exits or the port is reused.\n",
+        "inputSchema": {
+            "properties": {
+                "port": {
+                    "title": "Port",
+                    "type": "integer"
+                },
+                "pid": {
+                    "anyOf": [
+                        {
+                            "type": "integer"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "default": None,
+                    "title": "Pid"
+                }
+            },
+            "required": [
+                "port"
+            ],
+            "title": "use_blender_instanceArguments",
+            "type": "object"
+        }
+    },
+    {
         "name": "execute_blender_code",
         "description": "\n"
         "Execute Python code in the connected Blender instance.\n"

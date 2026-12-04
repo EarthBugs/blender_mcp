@@ -5,6 +5,12 @@ initial_instructions: |
   You have access to Blender tools to interact with a Blender scene directly.
   Blender must be running with the MCP add-on enabled and connected.
 
+  When several Blender instances are running, use `list_blender_instances`
+  and select the requested project with `use_blender_instance(port=..., pid=...)`
+  before calling live scene tools. If the project is ambiguous, ask which
+  port to use. If the selected listener changes, verify the target again
+  before retrying.
+
   IMPORTANT: Respect existing structure and naming conventions.
   NEVER assume missing values - inspect the scene first.
   Do not destructively modify objects without confirmation.

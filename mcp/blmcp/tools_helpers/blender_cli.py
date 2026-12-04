@@ -18,7 +18,7 @@ import os
 import subprocess
 from collections.abc import Generator
 
-from blmcp.tools_helpers.connection import send_code
+from blmcp.tools_helpers.connection import BlenderSelectionRequired, resolve_blender_target, send_code
 
 _log = logging.getLogger(__name__)
 
@@ -120,13 +120,15 @@ def synced_blend_for_cli(blend_file: str) -> Generator[str, None, None]:
     temp_path: str | None = None
     try:
         try:
+            target = resolve_blender_target()
             response = send_code(
                 "import bpy, os\n"
                 "result = {\"is_dirty\": bpy.data.is_dirty, \"filepath\": bpy.data.filepath}\n",
                 strict_json=True,
+                target=target,
             )
-        except ConnectionError:
-            # No running Blender instance, use the on-disk file as-is.
+        except (ConnectionError, BlenderSelectionRequired):
+            # Without a connected target, use the explicitly requested file on disk.
             yield blend_file
             return
 
@@ -155,6 +157,7 @@ def synced_blend_for_cli(blend_file: str) -> Generator[str, None, None]:
             "import bpy\n"
             "bpy.ops.wm.save_as_mainfile(filepath={!r}, copy=True)\n".format(temp_path),
             strict_json=True,
+            target=target,
         )
         if save_response.get("status") != "ok":
             raise RuntimeError(str(save_response.get("message", "Unknown error")))
